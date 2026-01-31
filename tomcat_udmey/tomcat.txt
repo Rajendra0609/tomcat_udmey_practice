@@ -1,0 +1,666 @@
+generate the ssl key for tomcat self signed keys here 
+
+sudo keytool -genkeypair \
+  -alias myKey \
+  -keyalg RSA \
+  -keysize 2048 \
+  -validity 365 \
+  -keystore /usr/binaries/mykeystore.jks
+
+update the .jks file in conf/server.xml firl for https
+
+<Connector port="8443"
+           protocol="org.apache.coyote.http11.Http11NioProtocol"
+           maxThreads="150"
+           SSLEnabled="true"
+           maxParameterCount="1000">
+
+    <UpgradeProtocol className="org.apache.coyote.http2.Http2Protocol" />
+
+    <SSLHostConfig>
+        <Certificate
+            certificateKeystoreFile="/usr/binaries/mykeystore.jks"
+            certificateKeystorePassword="rntbci123$"
+            certificateKeyAlias="myKey"
+            certificateKeystoreType="JKS" />
+    </SSLHostConfig>
+</Connector>
+
+sudo chown tomcat:tomcat /usr/binaries/mykeystore.jks
+sudo chmod 600 /usr/binaries/mykeystore.jks
+keytool -list -keystore /usr/binaries/mykeystore.jks
+
+
+###################################
+virtual hosting 
+
+dedicated hosting :  Dedicated physical server 
+running tomcat on dedicated host is straight forward since no mapping is required in server.xml for various members or domains
+
+virtual hosting:  server resources are shared across many subscribers require some extra setup in tomcat.
+
+common machine 
+benfits od virtual hosting 
+cheap to host a webstite application shared hardware resources
+in instance we can host 
+3 or more websites here 
+
+create a sperate folder for each website --> map directory folders with respective domain --> DNS settings
+
+mkdir website1-webapps
+mkdir ROOT
+ls -l
+cd ..
+cp -avr website1-webapps website2-webapps
+cp -avr *  website
+server.xml file update 
+<Host name="www.web1.com" appBase='website-webapps" unpackWar="true" autoDeploy="true"/>
+#########################################################################
+
+clustering 
+high availability--> support failover/failback
+zero downtime --> upgrade activity--> os patching/restart--> server crash
+
+horizontal cluster and vertical cluster
+create a multiple instances from copy of origin one 
+and delete instance of bin and lib folders for all instances 
+and update the server.xml file ports to avoid conflict 
+update the catalina_home 
+cataline_base instance and 
+and create a start 
+create a nginx servers and start make it asa load balancer 
+and update th enginx.conf file and update it add the 3 server into it 
+and push it 
+it will work through nginx
+sudo a2ensite demoapp.conf
+ERROR: Site demoapp does not exist!
+Below are **complete, exam-ready + production-ready notes** for
+
+## **Apache HTTP Server + mod_jk Connector with Tomcat**
+
+These notes cover **concepts, configuration, security, troubleshooting, and best practices**.
+
+---
+
+# 1️⃣ What is mod_jk?
+
+**mod_jk** is an **Apache module** that allows Apache HTTP Server to forward requests to **Tomcat** using the **AJP (Apache JServ Protocol)**.
+
+### Why use mod_jk?
+
+* Better performance than HTTP proxy
+* Stable & mature
+* Supports load balancing
+* Common in legacy & enterprise setups
+
+---
+
+# 2️⃣ Architecture Overview
+
+```
+Client Browser
+      ↓
+Apache HTTPD (80 / 443)
+      ↓  mod_jk (AJP)
+Tomcat (8009)
+```
+
+### Responsibilities
+
+| Component | Role                                      |
+| --------- | ----------------------------------------- |
+| Apache    | SSL termination, static content, security |
+| mod_jk    | Request forwarding                        |
+| Tomcat    | Java application execution                |
+
+---
+
+# 3️⃣ Required Components
+
+* Apache HTTP Server
+* Tomcat (8.5 / 9 / 10)
+* mod_jk
+* AJP Connector enabled in Tomcat
+
+---
+
+# 4️⃣ Installation (Ubuntu)
+
+```bash
+sudo apt update
+sudo apt install apache2 libapache2-mod-jk -y
+```
+
+Enable modules:
+
+```bash
+sudo a2enmod jk ssl
+sudo systemctl restart apache2
+```
+
+Verify:
+
+```bash
+apachectl -M | grep jk
+```
+
+---
+
+# 5️⃣ Tomcat Configuration (AJP Connector)
+
+## File
+
+```
+$CATALINA_BASE/conf/server.xml
+```
+
+## Secure AJP Connector (Tomcat 9+)
+
+```xml
+<Connector
+    protocol="org.apache.coyote.ajp.AjpNioProtocol"
+    port="8009"
+    address="127.0.0.1"
+    secretRequired="true"
+    secret="myajpsecret"
+    maxThreads="200" />
+```
+
+### Important Security Notes
+
+* ❌ Never expose AJP publicly
+* ✔ Bind to `127.0.0.1`
+* ✔ Always use `secretRequired="true"`
+
+Restart Tomcat:
+
+```bash
+sudo systemctl restart tomcat
+```
+
+---
+
+# 6️⃣ Apache mod_jk Configuration
+
+## 6.1 Workers File
+
+### File
+
+```
+/etc/apache2/workers.properties
+```
+
+```properties
+worker.list=tomcat
+
+worker.tomcat.type=ajp13
+worker.tomcat.host=127.0.0.1
+worker.tomcat.port=8009
+worker.tomcat.secret=myajpsecret
+```
+
+⚠️ Secret must **match Tomcat**
+
+---
+
+## 6.2 mod_jk Main Config
+
+### File
+
+```
+/etc/apache2/mods-available/jk.conf
+```
+
+```apache
+JkWorkersFile /etc/apache2/workers.properties
+JkLogFile /var/log/apache2/mod_jk.log
+JkLogLevel info
+JkShmFile /var/log/apache2/jk.shm
+```
+
+---
+
+# 7️⃣ Apache VirtualHost Configuration
+
+## File Location
+
+```
+/etc/apache2/sites-available/demoapp.conf
+```
+
+---
+
+## HTTP (Port 80)
+
+```apache
+<VirtualHost *:80>
+    ServerName 10.244.2.145
+
+    JkMount /demoapp/* tomcat
+
+    ErrorLog ${APACHE_LOG_DIR}/demoapp_error.log
+    CustomLog ${APACHE_LOG_DIR}/demoapp_access.log combined
+</VirtualHost>
+```
+
+---
+
+## HTTPS (Port 443)
+
+```apache
+<VirtualHost *:443>
+    ServerName example.com
+
+    SSLEngine on
+    SSLCertificateFile /etc/ssl/certs/server.crt
+    SSLCertificateKeyFile /etc/ssl/private/server.key
+
+    JkMount /demoapp/* tomcat
+
+    ErrorLog ${APACHE_LOG_DIR}/demoapp_ssl_error.log
+    CustomLog ${APACHE_LOG_DIR}/demoapp_ssl_access.log combined
+</VirtualHost>
+```
+
+---
+
+## Enable Site
+
+```bash
+sudo a2ensite demoapp
+sudo apachectl configtest
+sudo systemctl reload apache2
+```
+
+---
+
+# 8️⃣ Application Deployment
+
+### Deploy app in Tomcat
+
+```
+$CATALINA_BASE/webapps/demoapp
+```
+
+or
+
+```
+demoapp.war
+```
+
+Access URL:
+
+```
+http://server/demoapp
+```
+
+---
+
+# 9️⃣ Load Balancing with mod_jk
+
+### workers.properties
+
+```properties
+worker.list=lb
+
+worker.node1.type=ajp13
+worker.node1.host=10.0.0.1
+worker.node1.port=8009
+
+worker.node2.type=ajp13
+worker.node2.host=10.0.0.2
+worker.node2.port=8009
+
+worker.lb.type=lb
+worker.lb.balance_workers=node1,node2
+```
+
+### Apache
+
+```apache
+JkMount /demoapp/* lb
+```
+
+---
+
+# 🔐 10️⃣ Security Best Practices
+
+✔ Disable Tomcat 8080 externally
+✔ Bind AJP to localhost
+✔ Use strong AJP secrets
+✔ Use Apache for SSL
+✔ Protect Manager & Host Manager
+✔ Firewall Tomcat ports
+
+---
+
+# 11️⃣ Common Errors & Fixes
+
+## ❌ 503 Service Unavailable
+
+**Cause**
+
+* Tomcat down
+* AJP secret mismatch
+* Wrong port
+
+**Fix**
+
+```bash
+tail -f /var/log/apache2/mod_jk.log
+```
+
+---
+
+## ❌ 404 Not Found
+
+* Wrong `JkMount`
+* Wrong context name
+
+---
+
+## ❌ mod_jk not loaded
+
+```bash
+apachectl -M | grep jk
+```
+
+---
+
+## ❌ Connection refused
+
+* AJP not listening
+* Firewall blocking port
+
+---
+
+# 12️⃣ Logs to Check
+
+| Component | Log                                |
+| --------- | ---------------------------------- |
+| Apache    | `/var/log/apache2/error.log`       |
+| mod_jk    | `/var/log/apache2/mod_jk.log`      |
+| Tomcat    | `$CATALINA_BASE/logs/catalina.out` |
+
+---
+
+# 13️⃣ mod_jk vs mod_proxy
+
+| Feature     | mod_jk | mod_proxy      |
+| ----------- | ------ | -------------- |
+| Protocol    | AJP    | HTTP           |
+| Performance | Higher | Slightly lower |
+| Complexity  | Higher | Easier         |
+| Future      | Legacy | Preferred      |
+
+👉 **mod_proxy is recommended for new projects**
+
+---
+
+# 14️⃣ Recommended Modern Alternative
+
+```apache
+ProxyPass /demoapp http://localhost:8080/demoapp
+ProxyPassReverse /demoapp http://localhost:8080/demoapp
+
+########################################
+Absolutely! Here’s a **step-by-step, Ubuntu-ready guide** for configuring **sticky sessions, Tomcat clustering, and session replication**. I’ll make it clear and practical so you can follow it from scratch.
+
+---
+
+# **Sticky Session & Session Replication in Tomcat Cluster on Ubuntu**
+
+---
+
+## **1️⃣ Prerequisites**
+
+* **Ubuntu server** with Apache HTTPD installed
+* **Tomcat installed** on all cluster nodes
+* **Java installed** on all nodes
+* **mod_jk** installed on Apache if using sticky sessions
+* All cluster nodes **must have the same web application deployed**
+
+---
+
+## **2️⃣ Configure Tomcat Nodes**
+
+### Step 1: Set unique `jvmRoute` for each node
+
+Edit `$CATALINA_BASE/conf/server.xml`:
+
+```xml
+<Engine name="Catalina" defaultHost="localhost" jvmRoute="node1">
+```
+
+* Node 2 → `jvmRoute="node2"`
+* Node 3 → `jvmRoute="node3"`
+* This is required for **sticky sessions**.
+
+---
+
+### Step 2: Enable Cluster in Tomcat
+
+Still in `server.xml`, inside `<Engine>` tag, add:
+
+```xml
+<Cluster className="org.apache.catalina.ha.tcp.SimpleTcpCluster">
+
+    <!-- Session Manager for replication -->
+    <Manager className="org.apache.catalina.ha.session.DeltaManager"
+             expireSessionsOnShutdown="false"
+             notifyListenersOnReplication="true"/>
+
+    <!-- Channel for cluster communication -->
+    <Channel className="org.apache.catalina.tribes.group.GroupChannel">
+
+        <!-- Membership: multicast discovery -->
+        <Membership className="org.apache.catalina.tribes.membership.McastService"
+                    address="228.0.0.4"
+                    port="45564"
+                    frequency="500"
+                    dropTime="3000"/>
+
+        <Receiver className="org.apache.catalina.tribes.transport.nio.NioReceiver"
+                  address="auto"
+                  port="4000"
+                  autoBind="100"
+                  selectorTimeout="5000"
+                  maxThreads="6"/>
+    </Channel>
+
+    <Valve className="org.apache.catalina.ha.tcp.ReplicationValve"
+           filter=""/>
+    <Deployer className="org.apache.catalina.ha.deploy.FarmWarDeployer"
+              tempDir="/tmp/war-temp/"
+              deployDir="/tmp/war-deploy/"
+              watchDir="/tmp/war-listen/"
+              watchEnabled="false"/>
+</Cluster>
+```
+
+**Notes:**
+
+* `DeltaManager` replicates **only changes** in session.
+* You can also use `BackupManager` if you want replication to only **one backup node** (less network load).
+* `Multicast` allows nodes to automatically discover each other.
+
+---
+
+### Step 3: Deploy the same web app on all nodes
+
+Example:
+
+```bash
+scp demoapp.war node2:/opt/tomcat/webapps/
+scp demoapp.war node3:/opt/tomcat/webapps/
+```
+
+---
+
+## **3️⃣ Configure Apache for Sticky Sessions (mod_jk)**
+
+### Step 1: Install mod_jk
+
+```bash
+sudo apt update
+sudo apt install libapache2-mod-jk -y
+sudo a2enmod jk
+sudo systemctl restart apache2
+```
+
+---
+
+### Step 2: Create workers.properties
+
+File: `/etc/apache2/workers.properties`
+
+```properties
+worker.list=loadbalancer
+
+worker.node1.type=ajp13
+worker.node1.host=192.168.1.101
+worker.node1.port=8009
+worker.node1.lbfactor=1
+
+worker.node2.type=ajp13
+worker.node2.host=192.168.1.102
+worker.node2.port=8009
+worker.node2.lbfactor=1
+
+worker.loadbalancer.type=lb
+worker.loadbalancer.balance_workers=node1,node2
+worker.loadbalancer.sticky_session=1
+```
+
+**Notes:**
+
+* Replace IPs with your Tomcat node IPs.
+* `sticky_session=1` ensures clients stick to the same Tomcat node.
+
+---
+
+### Step 3: Configure mod_jk main config
+
+File: `/etc/apache2/mods-available/jk.conf`
+
+```apache
+JkWorkersFile /etc/apache2/workers.properties
+JkLogFile /var/log/apache2/mod_jk.log
+JkLogLevel info
+JkShmFile /var/log/apache2/jk.shm
+```
+
+---
+
+### Step 4: Apache VirtualHost to mount app
+
+File: `/etc/apache2/sites-available/demoapp.conf`
+
+```apache
+<VirtualHost *:80>
+    ServerName example.com
+
+    JkMount /demoapp/* loadbalancer
+
+    ErrorLog ${APACHE_LOG_DIR}/demoapp_error.log
+    CustomLog ${APACHE_LOG_DIR}/demoapp_access.log combined
+</VirtualHost>
+```
+
+Enable site:
+
+```bash
+sudo a2ensite demoapp
+sudo apachectl configtest
+sudo systemctl reload apache2
+```
+
+---
+
+## **4️⃣ Verify Sticky Sessions**
+
+1. Access your app multiple times:
+
+```
+http://example.com/demoapp
+```
+
+2. Check session cookie `JSESSIONID=node1` → should stick to the same node.
+3. Open another browser → different session cookie may go to node2.
+
+---
+
+## **5️⃣ Verify Session Replication**
+
+1. Create a session variable in your app.
+2. Stop Node 1:
+
+```bash
+sudo systemctl stop tomcat
+```
+
+3. Access app again → session continues on Node 2.
+4. Check logs:
+
+```bash
+tail -f $CATALINA_BASE/logs/catalina.out
+```
+
+---
+
+## **6️⃣ Best Practices**
+
+| Practice                             | Reason                             |
+| ------------------------------------ | ---------------------------------- |
+| Bind AJP to localhost only           | Security, avoid exposing port 8009 |
+| Use sticky sessions with jvmRoute    | Improves performance               |
+| Use DeltaManager for small clusters  | Less network overhead              |
+| Use BackupManager for large clusters | Reduces replication load           |
+| Deploy identical WAR on all nodes    | Required for replication           |
+| Monitor cluster logs                 | Detect replication failures        |
+
+---
+
+## **7️⃣ Troubleshooting**
+
+| Issue                            | Fix                                                         |
+| -------------------------------- | ----------------------------------------------------------- |
+| 503 Service Unavailable          | Check Apache → Tomcat AJP connection, IP, port              |
+| Session lost after failover      | Check `jvmRoute` set correctly, session replication enabled |
+| Nodes not discovering each other | Check multicast address/port, firewall allows traffic       |
+| mod_jk errors                    | Check `/var/log/apache2/mod_jk.log`                         |
+
+---
+
+####################
+
+JNDI 
+java naming directory interface
+
+edit context.xml file for sql connection and update it accordingly 
+#######################
+eeror code 
+in conf/web.xml file update with 
+<error-page>
+<error-code>400</error-code>
+<location>404.html</location>
+<error-page>
+
+############################################################
+
+hhtp Request interception using values
+
+conf/server.xml file 
+add the value for it to run 
+
+############################
+realm 
+need to update it for server.xml file so that when we open any file 
+we can get basic authentication before procceding the application
+############################################
+performance tuning
+
+update the catheline.sh file 
+and also update server.xml file for conncter
+
+
